@@ -1,0 +1,87 @@
+{
+  "dataset_version": "clean_v1",
+  "random_state": 42,
+  "raw": {
+    "rows": 119390,
+    "columns": 32,
+    "target_counts": {
+      "0": 75166,
+      "1": 44224
+    },
+    "cancel_rate": 0.3704,
+    "missing_counts": {
+      "children": 4,
+      "country": 488,
+      "agent": 16340,
+      "company": 112593
+    },
+    "missing_pct": {
+      "children": 0.0,
+      "country": 0.41,
+      "agent": 13.69,
+      "company": 94.31
+    }
+  },
+  "cleaning": {
+    "exact_duplicates_removed": 34247,
+    "after_dedup_rows": 85143,
+    "zero_guest_rows_removed": 163,
+    "negative_adr_rows_removed": 1,
+    "extreme_adr_gt_1000_removed": 1,
+    "total_invalid_rows_removed": 165,
+    "adr_p999_after_dedup": 335.0,
+    "dropped_leakage_columns": [
+      "reservation_status",
+      "reservation_status_date",
+      "assigned_room_type",
+      "required_car_parking_spaces",
+      "booking_changes"
+    ],
+    "dropped_high_missing_columns": [
+      "company"
+    ],
+    "post_dedup_missing_filled": {
+      "children": 4,
+      "country": 442,
+      "agent": 11590
+    }
+  },
+  "cleaned": {
+    "rows": 84978,
+    "total_columns_in_csv": 27,
+    "model_features_excluding_target_and_year": 25,
+    "target_counts": {
+      "0": 61399,
+      "1": 23579
+    },
+    "cancel_rate": 0.2775
+  },
+  "splits": {
+    "train": {
+      "rows": 59484,
+      "cancel_rate": 0.2775
+    },
+    "val": {
+      "rows": 12747,
+      "cancel_rate": 0.2775
+    },
+    "test": {
+      "rows": 12747,
+      "cancel_rate": 0.2775
+    }
+  },
+  "temporal_drift_by_year": {
+    "2015": {
+      "bookings": 12600,
+      "cancel_rate": 0.2083
+    },
+    "2016": {
+      "bookings": 41273,
+      "cancel_rate": 0.266
+    },
+    "2017": {
+      "bookings": 31105,
+      "cancel_rate": 0.3207
+    }
+  }
+}

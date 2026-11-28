@@ -1,0 +1,17 @@
+# Preprocessing Log (`clean_v1`)
+
+All counts below match `data/processed/data_summary.json` and are reproduced deterministically by `src/preprocessing.py` (`RANDOM_STATE = 42`).
+
+| Step | Action | Affected Rows / Columns | Justification |
+| :--- | :--- | :--- | :--- |
+| 1. Target leakage & high-missing column | Create `has_company` (`company.notna()`), drop `company` and 5 leakage columns (`reservation_status`, `reservation_status_date`, `assigned_room_type`, `required_car_parking_spaces`, `booking_changes`) | 6 columns removed, 1 binary column added | Removes outcome/post-booking leakage before deduplication so identical booking-time rows do not survive across splits. Raw `company` is 94.31% missing, while company presence is informative (11.09% vs. 28.77% cancel rate). |
+| 2. Duplicate removal | `drop_duplicates()` on booking-time feature set + target | 34,247 rows removed (85,143 remaining) | Prevents identical reservations from leaking across train, val, and test splits and inflating metrics. |
+| 3. Invalid records | Drop rows with `adults + children + babies == 0` | 163 rows removed | A hotel booking cannot exist with zero guests; data entry error. |
+| 4. Invalid ADR | Drop rows with `adr < 0` or `adr > 1000` | 2 rows removed (`-6.38` and `5400.0`; 84,978 remaining) | Negative daily rate is invalid; `5400.0` is an isolated entry error (99.9th percentile after deduplication is `335.0`). |
+| 5. Missing values | Fill `children = 0` (`int`), `country = "Unknown"`, `agent = "NoAgent"` (non-null IDs cast to `str`) | `children`: 4, `country`: 442, `agent`: 11,590 | Preserves rows cleanly; treats `agent` as a nominal ID instead of numeric magnitude. `"NoAgent"` prevents CSV reload from parsing `"None"` as `NaN`. |
+| 6. Statistical outliers | Evaluated with IQR (`1.5 * IQR`) and `|z| > 3` on cleaned numeric columns | 0 additional rows dropped | Remaining high values (`lead_time` up to 737 days, `adr` up to 510 EUR) represent real early bookings and extended stays. |
+| 7. Variable transformations | Verified `np.log1p` skewness on `lead_time` (`1.44 -> -0.71`), `stays_in_week_nights` (`2.57 -> -0.15`), `adr` (`0.86 -> -3.58`) | Implemented via `log_cols=DEFAULT_LOG_COLS` in `build_preprocessor()` | Raw units stay in CSV for interpretable EDA; reusable `FunctionTransformer(np.log1p)` inside `ColumnTransformer` applies log transform cleanly for linear/KNN/SVM pipelines. |
+| 8. Stratified split | 70 / 15 / 15 stratified split on `is_canceled` | train: 59,484, val: 12,747, test: 12,747 | Preserves exact 27.75% cancellation rate across all splits without downsampling. |
+| 9. Rare categories | Keep Top-15 categories from `train` only for `agent` and `country`; map rest to `"Other"` | `agent` Other: 9,204 / 1,923 / 1,928; `country` Other: 6,617 / 1,419 / 1,413 | Controls one-hot dimensionality (94 encoded features total) without peeking at validation or test frequencies. |
+| 10. Encoding and scaling | `build_preprocessor()` using `ColumnTransformer` (`OneHotEncoder` + optional `log1p` + `StandardScaler`) | 10 categorical + 15 numeric -> 94 encoded features | Always fitted strictly on `X_train` (or inside each CV fold) to prevent preprocessing leakage. |
+| 11. Temporal drift note | Keep `arrival_date_year` in CSV, drop by default in `load_splits(drop_year=True)` | 2015: 20.83%, 2016: 26.60%, 2017: 32.07% cancel rate | Prevents models from memorizing past years while supporting a separate post-evaluation chronological check (2015-2016 vs. 2017). |
