@@ -6,10 +6,12 @@ Sections:
   2. Data loading              (A's splits, bundled in one object)
   3. Preprocessing per family  ("linear" vs "tree")
   4. Pipelines                 (features -> preprocessing -> model)
-  5. Default models            (baseline + 5 classifiers, all random_state=42)
+  5. Models                    (default models, imbalance variants, all random_state=42)
   6. Experiment runner         (fit, score on train and val, log one table)
+  7. Hyperparameter tuning     (randomized search, stratified CV on train, PR-AUC)
+  8. Rebuilding tuned models   (from results/best_params_<feature_set>.json)
 
-Everything is fit on TRAIN only. The runner never touches the test set.
+Everything is fit on TRAIN only. Nothing in this module touches the test set.
 """
 import json
 import time
@@ -18,10 +20,12 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
+from scipy.stats import loguniform, randint
 from sklearn.compose import ColumnTransformer
 from sklearn.dummy import DummyClassifier
 from sklearn.ensemble import HistGradientBoostingClassifier, RandomForestClassifier
 from sklearn.linear_model import LogisticRegression
+from sklearn.model_selection import RandomizedSearchCV, StratifiedKFold
 from sklearn.neighbors import KNeighborsClassifier
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import (
@@ -31,9 +35,6 @@ from sklearn.preprocessing import (
     StandardScaler,
 )
 from sklearn.tree import DecisionTreeClassifier
-
-from scipy.stats import loguniform, randint
-from sklearn.model_selection import RandomizedSearchCV, StratifiedKFold
 
 from evaluate import evaluate_pipeline, find_best_threshold, get_scores, metrics_to_row
 from preprocessing import DEFAULT_LOG_COLS, RANDOM_STATE, load_splits  # A's code and constants
@@ -83,9 +84,14 @@ def load_summary():
 # ======================= 3. PREPROCESSING PER FAMILY =========================
 CAT_DTYPES = ["object", "category", "string"]
 
+# Skewed numeric columns that get log1p before scaling (linear family only).
+# A's defaults plus B's skewed engineered features (docs/feature_list.md, "Notes for
+# Person C"). Columns that are not present (e.g. in the raw run) are simply skipped.
+LOG_COLS = tuple(DEFAULT_LOG_COLS) + ("total_nights", "stay_value", "adr_per_person")
+
 
 # Column selectors: functions evaluated at fit time, so the same code works for
-# the raw features now and for B's engineered features later.
+# the raw features and for B's engineered features.
 def _cat_cols(X):
     return X.select_dtypes(include=CAT_DTYPES).columns.tolist()
 
@@ -95,11 +101,11 @@ def _num_cols(X):
 
 
 def _log_cols(X):
-    return [c for c in _num_cols(X) if c in DEFAULT_LOG_COLS]
+    return [c for c in _num_cols(X) if c in LOG_COLS]
 
 
 def _plain_num_cols(X):
-    return [c for c in _num_cols(X) if c not in DEFAULT_LOG_COLS]
+    return [c for c in _num_cols(X) if c not in LOG_COLS]
 
 
 def make_linear_preprocessor():
@@ -136,9 +142,7 @@ PREPROCESSORS = {"linear": make_linear_preprocessor, "tree": make_tree_preproces
 def feature_step(feature_set="raw"):
     """First pipeline step.
     raw        -> identity (A's clean_v1 columns).
-    engineered -> B's transformer. Agreement with B: features.py must expose
-                  build_feature_transformer(), an sklearn transformer (fit on
-                  train only) that returns a DataFrame (set_output("pandas"))."""
+    engineered -> B's transformer (src/features.py): stateless, returns a DataFrame."""
     if feature_set == "raw":
         return FunctionTransformer(feature_names_out="one-to-one")
     if feature_set == "engineered":
@@ -161,7 +165,7 @@ def get_feature_names(fitted_pipe):
     return list(fitted_pipe.named_steps["prep"].get_feature_names_out())
 
 
-# ========================== 5. DEFAULT MODELS ================================
+# ============================== 5. MODELS ====================================
 def default_models():
     """Fresh, untuned models with default-ish settings. Returns a new set of
     estimator objects on every call, so runs never share fitted state.
@@ -195,53 +199,16 @@ def default_models():
     }
 
 
-# ========================= 6. EXPERIMENT RUNNER ==============================
-def run_experiment(name, family, model, splits, feature_set="raw", threshold=0.5,
-                   imbalance="none", train_eval_rows=None, notes="", log=None,
-                   fit_splits=None):
-    """Fit one model, score on train and val, append rows to `log`.
+IMBALANCE_MODELS = ("logreg", "random_forest", "hist_gradient_boosting")
 
-    fit_splits: optional alternative training data (e.g. undersampled). The model is
-    FIT on it, but always SCORED on the original `splits`, so numbers stay comparable.
-    Never touches splits.X_test.
-    """
-    pipe = make_pipeline(model, family, feature_set)
-    fit_data = fit_splits if fit_splits is not None else splits
-
-    start = time.perf_counter()
-    pipe.fit(fit_data.X_train, fit_data.y_train)
-    fit_seconds = round(time.perf_counter() - start, 2)
-
-    X_tr, y_tr = splits.X_train, splits.y_train
-    if train_eval_rows and train_eval_rows < len(X_tr):
-        idx = X_tr.sample(train_eval_rows, random_state=RANDOM_STATE).index
-        X_tr, y_tr = X_tr.loc[idx], y_tr.loc[idx]
-
-    rows = []
-    for split, X, y in [("train", X_tr, y_tr), ("val", splits.X_val, splits.y_val)]:
-        metrics = evaluate_pipeline(pipe, X, y, threshold)
-        rows.append(metrics_to_row(
-            name, split, metrics, family=family, feature_set=feature_set,
-            imbalance=imbalance, fit_seconds=fit_seconds, notes=notes,
-        ))
-    if log is not None:
-        log.extend(rows)
-    return pipe
 
 def imbalance_models(class_weight=None):
-    """The three models used for the imbalance comparison (fresh objects each call).
+    """The three default models used for the imbalance comparison (fresh objects each call).
     class_weight="balanced" makes mistakes on the minority class cost more."""
+    models = default_models()
     return {
-        "logreg": {"family": "linear",
-                   "model": LogisticRegression(max_iter=1000, class_weight=class_weight,
-                                               random_state=RANDOM_STATE)},
-        "random_forest": {"family": "tree",
-                          "model": RandomForestClassifier(n_estimators=200, n_jobs=-1,
-                                                          class_weight=class_weight,
-                                                          random_state=RANDOM_STATE)},
-        "hist_gradient_boosting": {"family": "tree",
-                                   "model": HistGradientBoostingClassifier(
-                                       class_weight=class_weight, random_state=RANDOM_STATE)},
+        name: {**models[name], "model": models[name]["model"].set_params(class_weight=class_weight)}
+        for name in IMBALANCE_MODELS
     }
 
 
@@ -254,6 +221,8 @@ def undersample_train(splits, random_state=RANDOM_STATE):
     keep = pos_idx.union(neg_idx)
     return replace(splits, X_train=splits.X_train.loc[keep], y_train=splits.y_train.loc[keep])
 
+
+# ========================= 6. EXPERIMENT RUNNER ==============================
 def _train_eval_data(splits, train_eval_rows=None):
     """Train data used for scoring: all of it, or a fixed random sample (for slow models)."""
     X_tr, y_tr = splits.X_train, splits.y_train
@@ -263,18 +232,51 @@ def _train_eval_data(splits, train_eval_rows=None):
     return X_tr, y_tr
 
 
+def log_fitted(name, pipe, splits, family, feature_set="raw", imbalance="none",
+               threshold=0.5, notes="", fit_seconds=None, log=None, train_eval_rows=None):
+    """Score an ALREADY fitted pipeline on train and val and append rows to `log`."""
+    X_tr, y_tr = _train_eval_data(splits, train_eval_rows)
+    rows = []
+    for split, X, y in [("train", X_tr, y_tr), ("val", splits.X_val, splits.y_val)]:
+        metrics = evaluate_pipeline(pipe, X, y, threshold)
+        rows.append(metrics_to_row(
+            name, split, metrics, family=family, feature_set=feature_set,
+            imbalance=imbalance, fit_seconds=fit_seconds, notes=notes,
+        ))
+    if log is not None:
+        log.extend(rows)
+    return rows
+
+
+def run_experiment(name, family, model, splits, feature_set="raw", threshold=0.5,
+                   imbalance="none", train_eval_rows=None, notes="", log=None,
+                   fit_splits=None):
+    """Fit one model, score it on train and val, append rows to `log`, return the pipeline.
+
+    fit_splits: optional alternative training data (e.g. undersampled). The model is
+    FIT on it, but always SCORED on the original `splits`, so numbers stay comparable.
+    """
+    pipe = make_pipeline(model, family, feature_set)
+    fit_data = fit_splits if fit_splits is not None else splits
+
+    start = time.perf_counter()
+    pipe.fit(fit_data.X_train, fit_data.y_train)
+    fit_seconds = round(time.perf_counter() - start, 2)
+
+    log_fitted(name, pipe, splits, family, feature_set=feature_set, imbalance=imbalance,
+               threshold=threshold, notes=notes, fit_seconds=fit_seconds, log=log,
+               train_eval_rows=train_eval_rows)
+    return pipe
+
+
 def add_tuned_threshold_rows(name, pipe, splits, family, feature_set, imbalance, log,
                              train_eval_rows=None):
     """Pick the F1-optimal threshold on VALIDATION, then log train/val rows at it."""
     thr, _ = find_best_threshold(splits.y_val, get_scores(pipe, splits.X_val))
-    X_tr, y_tr = _train_eval_data(splits, train_eval_rows)
-    for split, X, y in [("train", X_tr, y_tr), ("val", splits.X_val, splits.y_val)]:
-        metrics = evaluate_pipeline(pipe, X, y, thr)
-        log.append(metrics_to_row(
-            name, split, metrics, family=family, feature_set=feature_set,
-            imbalance=f"{imbalance}+tuned_thr", fit_seconds=None,
-            notes=f"threshold tuned on val: {thr:.3f}",
-        ))
+    log_fitted(name, pipe, splits, family, feature_set=feature_set,
+               imbalance=f"{imbalance}+tuned_thr", threshold=thr,
+               notes=f"threshold tuned on val: {thr:.3f}", log=log,
+               train_eval_rows=train_eval_rows)
     return thr
 
 
@@ -285,11 +287,12 @@ def save_log(log, filename):
     df.to_csv(RESULTS_DIR / filename, index=False)
     return df
 
+
 # ============================ 7. HYPERPARAMETER TUNING =======================
 def search_spaces():
     """Models and the ranges of hyperparameters to search.
     'model__<name>' targets the final step of the pipeline. Fresh objects each call.
-    RandomForest uses n_jobs=1 inside because the search itself runs in parallel."""
+    RandomForest and KNN use n_jobs=1 inside because the search itself runs in parallel."""
     return {
         "hist_gradient_boosting": {
             "family": "tree",
@@ -329,7 +332,6 @@ def search_spaces():
         },
         "knn": {
             "family": "linear",
-            # n_jobs=1 inside: the search itself runs in parallel
             "model": KNeighborsClassifier(n_jobs=1),
             "params": {
                 "model__n_neighbors": randint(5, 101),
@@ -376,17 +378,22 @@ def params_to_builtin(params):
             for k, v in params.items()}
 
 
-def log_fitted(name, pipe, splits, family, feature_set="raw", imbalance="none",
-               threshold=0.5, notes="", fit_seconds=None, log=None, train_eval_rows=None):
-    """Score an ALREADY fitted pipeline on train and val and append rows to `log`."""
-    X_tr, y_tr = _train_eval_data(splits, train_eval_rows)
-    rows = []
-    for split, X, y in [("train", X_tr, y_tr), ("val", splits.X_val, splits.y_val)]:
-        metrics = evaluate_pipeline(pipe, X, y, threshold)
-        rows.append(metrics_to_row(
-            name, split, metrics, family=family, feature_set=feature_set,
-            imbalance=imbalance, fit_seconds=fit_seconds, notes=notes,
-        ))
-    if log is not None:
-        log.extend(rows)
-    return rows
+# ======================== 8. REBUILDING TUNED MODELS =========================
+def load_best_params(feature_set="raw"):
+    """results/best_params_<feature_set>.json, written by the tuning section of 03."""
+    with open(RESULTS_DIR / f"best_params_{feature_set}.json", encoding="utf-8") as f:
+        return json.load(f)
+
+
+def build_tuned_pipeline(name, splits, feature_set="raw", best_params=None):
+    """Rebuild a tuned model from its saved best params and fit it on TRAIN only.
+    Gives the same model as the search's best_estimator_ (fixed seed), without
+    re-running the search. n_jobs only changes speed, not results."""
+    if best_params is None:
+        best_params = load_best_params(feature_set)["best_params"][name]
+    spec = search_spaces()[name]
+    pipe = make_pipeline(spec["model"], spec["family"], feature_set)
+    pipe.set_params(**{f"model__{k}": v for k, v in best_params.items()})
+    if "n_jobs" in pipe.named_steps["model"].get_params():
+        pipe.set_params(model__n_jobs=-1)
+    return pipe.fit(splits.X_train, splits.y_train)
