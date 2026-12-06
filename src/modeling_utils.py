@@ -385,10 +385,12 @@ def load_best_params(feature_set="raw"):
         return json.load(f)
 
 
-def build_tuned_pipeline(name, splits, feature_set="raw", best_params=None):
-    """Rebuild a tuned model from its saved best params and fit it on TRAIN only.
-    Gives the same model as the search's best_estimator_ (fixed seed), without
-    re-running the search. n_jobs only changes speed, not results."""
+def build_tuned_pipeline(name, X, y, feature_set="raw", best_params=None):
+    """Rebuild a tuned model from its saved best params and fit it on (X, y).
+    Pass splits.X_train / splits.y_train to get the same model as the search's
+    best_estimator_ (fixed seed) without re-running the search. Other data (e.g. the
+    2015-2016 bookings of the temporal check) refits the same architecture and params.
+    n_jobs only changes speed, not results."""
     if best_params is None:
         best_params = load_best_params(feature_set)["best_params"][name]
     spec = search_spaces()[name]
@@ -396,4 +398,4 @@ def build_tuned_pipeline(name, splits, feature_set="raw", best_params=None):
     pipe.set_params(**{f"model__{k}": v for k, v in best_params.items()})
     if "n_jobs" in pipe.named_steps["model"].get_params():
         pipe.set_params(model__n_jobs=-1)
-    return pipe.fit(splits.X_train, splits.y_train)
+    return pipe.fit(X, y)

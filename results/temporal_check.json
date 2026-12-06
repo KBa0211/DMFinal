@@ -1,0 +1,58 @@
+{
+  "model": "hist_gradient_boosting",
+  "feature_set": "raw",
+  "params": {
+    "l2_regularization": 2.339586455122247,
+    "learning_rate": 0.06760548000138292,
+    "max_iter": 351,
+    "max_leaf_nodes": 76,
+    "min_samples_leaf": 23
+  },
+  "threshold": 0.3750747492367769,
+  "train": {
+    "years": [
+      2015,
+      2016
+    ],
+    "rows": 53873,
+    "base_rate": 0.25250125294674514
+  },
+  "eval": {
+    "years": [
+      2017
+    ],
+    "rows": 31105,
+    "base_rate": 0.3207201414563575,
+    "metrics": {
+      "threshold": 0.3750747492367769,
+      "accuracy": 0.7593955955634143,
+      "precision": 0.6607327141382869,
+      "recall": 0.5134322373696872,
+      "f1": 0.5778429602888087,
+      "roc_auc": 0.8025094008572915,
+      "pr_auc": 0.6516479356171295,
+      "tn": 18499,
+      "fp": 2630,
+      "fn": 4854,
+      "tp": 5122,
+      "confusion_matrix": [
+        [
+          18499,
+          2630
+        ],
+        [
+          4854,
+          5122
+        ]
+      ]
+    }
+  },
+  "stratified_test_reference": {
+    "pr_auc": 0.765102605144813,
+    "roc_auc": 0.8916851696828654,
+    "f1": 0.6947257661449427,
+    "precision": 0.6495327102803738,
+    "recall": 0.7466779756856092,
+    "accuracy": 0.8179179414764258
+  }
+}

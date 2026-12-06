@@ -1,0 +1,21 @@
+,hotel,market_segment,deposit_type,customer_type,lead_time,adr,total_of_special_requests,previous_cancellations,is_repeated_guest,score,outcome
+6484,Resort Hotel,Groups,No Deposit,Transient-Party,283,75.86,0,0,0,0.004545734587613045,FN
+5713,Resort Hotel,Direct,No Deposit,Transient,39,159.0,5,0,0,0.005505002431318683,FN
+5686,City Hotel,Offline TA/TO,No Deposit,Transient,35,81.0,0,0,0,0.012617635888515883,FN
+9911,Resort Hotel,Groups,No Deposit,Transient-Party,123,64.0,0,0,0,0.015155056998901746,FN
+1514,City Hotel,Direct,No Deposit,Transient,1,91.0,1,0,0,0.017265353684732334,FN
+11400,City Hotel,Direct,No Deposit,Transient,162,134.25,0,0,0,0.01838380342595698,FN
+11646,City Hotel,Online TA,No Deposit,Transient,218,122.4,1,0,0,0.01916682859285786,FN
+4112,City Hotel,Direct,No Deposit,Transient,104,107.1,1,0,0,0.020734933502939996,FN
+10246,City Hotel,Online TA,No Deposit,Transient,116,185.25,2,0,0,0.021179326157939125,FN
+2309,City Hotel,Corporate,No Deposit,Transient,27,88.0,1,0,1,0.022448137719016277,FN
+8734,City Hotel,Online TA,No Deposit,Transient,42,91.23,0,0,0,0.9462532298631136,FP
+555,City Hotel,Online TA,No Deposit,Transient,13,173.0,0,0,0,0.9020409733734132,FP
+9335,City Hotel,Online TA,No Deposit,Transient,272,110.78,0,0,0,0.9013100177229795,FP
+6211,Resort Hotel,Online TA,No Deposit,Transient,101,45.72,0,0,0,0.8931553360072906,FP
+5820,City Hotel,Online TA,No Deposit,Transient,268,125.1,0,0,0,0.8923119324559403,FP
+9295,City Hotel,Online TA,No Deposit,Transient,190,130.05,0,0,0,0.8742984758880012,FP
+6902,City Hotel,Online TA,No Deposit,Transient,237,89.13,0,0,0,0.8700470915923771,FP
+6781,Resort Hotel,Online TA,No Deposit,Transient,24,56.17,0,0,0,0.8685682115778594,FP
+2693,Resort Hotel,Online TA,No Deposit,Transient,108,44.1,0,0,0,0.8605889560324923,FP
+8766,City Hotel,Online TA,No Deposit,Transient,103,153.6,0,0,0,0.8600367037804625,FP
