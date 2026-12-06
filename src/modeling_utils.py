@@ -32,6 +32,9 @@ from sklearn.preprocessing import (
 )
 from sklearn.tree import DecisionTreeClassifier
 
+from scipy.stats import loguniform, randint
+from sklearn.model_selection import RandomizedSearchCV, StratifiedKFold
+
 from evaluate import evaluate_pipeline, find_best_threshold, get_scores, metrics_to_row
 from preprocessing import DEFAULT_LOG_COLS, RANDOM_STATE, load_splits  # A's code and constants
 
@@ -251,12 +254,21 @@ def undersample_train(splits, random_state=RANDOM_STATE):
     keep = pos_idx.union(neg_idx)
     return replace(splits, X_train=splits.X_train.loc[keep], y_train=splits.y_train.loc[keep])
 
+def _train_eval_data(splits, train_eval_rows=None):
+    """Train data used for scoring: all of it, or a fixed random sample (for slow models)."""
+    X_tr, y_tr = splits.X_train, splits.y_train
+    if train_eval_rows and train_eval_rows < len(X_tr):
+        idx = X_tr.sample(train_eval_rows, random_state=RANDOM_STATE).index
+        X_tr, y_tr = X_tr.loc[idx], y_tr.loc[idx]
+    return X_tr, y_tr
 
-def add_tuned_threshold_rows(name, pipe, splits, family, feature_set, imbalance, log):
+
+def add_tuned_threshold_rows(name, pipe, splits, family, feature_set, imbalance, log,
+                             train_eval_rows=None):
     """Pick the F1-optimal threshold on VALIDATION, then log train/val rows at it."""
     thr, _ = find_best_threshold(splits.y_val, get_scores(pipe, splits.X_val))
-    for split, X, y in [("train", splits.X_train, splits.y_train),
-                        ("val", splits.X_val, splits.y_val)]:
+    X_tr, y_tr = _train_eval_data(splits, train_eval_rows)
+    for split, X, y in [("train", X_tr, y_tr), ("val", splits.X_val, splits.y_val)]:
         metrics = evaluate_pipeline(pipe, X, y, thr)
         log.append(metrics_to_row(
             name, split, metrics, family=family, feature_set=feature_set,
@@ -272,3 +284,109 @@ def save_log(log, filename):
     df = pd.DataFrame(log)
     df.to_csv(RESULTS_DIR / filename, index=False)
     return df
+
+# ============================ 7. HYPERPARAMETER TUNING =======================
+def search_spaces():
+    """Models and the ranges of hyperparameters to search.
+    'model__<name>' targets the final step of the pipeline. Fresh objects each call.
+    RandomForest uses n_jobs=1 inside because the search itself runs in parallel."""
+    return {
+        "hist_gradient_boosting": {
+            "family": "tree",
+            "model": HistGradientBoostingClassifier(random_state=RANDOM_STATE),
+            "params": {
+                "model__learning_rate": loguniform(0.02, 0.3),
+                "model__max_iter": randint(150, 600),
+                "model__max_leaf_nodes": randint(15, 80),
+                "model__min_samples_leaf": randint(10, 100),
+                "model__l2_regularization": loguniform(1e-3, 10),
+            },
+        },
+        "random_forest": {
+            "family": "tree",
+            "model": RandomForestClassifier(n_estimators=200, n_jobs=1, random_state=RANDOM_STATE),
+            "params": {
+                "model__n_estimators": [150, 250, 350],
+                "model__max_depth": [10, 14, 18, 24, None],
+                "model__min_samples_leaf": [1, 3, 5, 10, 20, 40],
+                "model__max_features": ["sqrt", 0.3, 0.5],
+            },
+        },
+        "logreg": {
+            "family": "linear",
+            "model": LogisticRegression(max_iter=2000, random_state=RANDOM_STATE),
+            "params": {"model__C": loguniform(1e-3, 1e2)},
+        },
+        "decision_tree": {
+            "family": "tree",
+            "model": DecisionTreeClassifier(random_state=RANDOM_STATE),
+            "params": {
+                "model__max_depth": [3, 4, 5, 6, 8, 10, 12, 15, 20, None],
+                "model__min_samples_leaf": [1, 5, 10, 20, 50, 100, 200, 300, 500, 800],
+                "model__criterion": ["gini", "entropy"],
+                "model__max_features": [None, "sqrt", 0.5],
+            },
+        },
+        "knn": {
+            "family": "linear",
+            # n_jobs=1 inside: the search itself runs in parallel
+            "model": KNeighborsClassifier(n_jobs=1),
+            "params": {
+                "model__n_neighbors": randint(5, 101),
+                "model__weights": ["uniform", "distance"],
+            },
+        },
+    }
+
+
+def tune_model(name, splits, feature_set="raw", n_iter=25, cv_folds=5, n_jobs=-1,
+               verbose=1, return_train_score=True):
+    """Randomized search with stratified CV on the TRAIN set only, scored by PR-AUC.
+    return_train_score=False skips scoring each fold's training part (needed for KNN,
+    where it would be very slow). Returns (fitted_search, seconds)."""
+    spec = search_spaces()[name]
+    pipe = make_pipeline(spec["model"], spec["family"], feature_set)
+    cv = StratifiedKFold(n_splits=cv_folds, shuffle=True, random_state=RANDOM_STATE)
+    search = RandomizedSearchCV(
+        pipe, param_distributions=spec["params"], n_iter=n_iter,
+        scoring="average_precision", cv=cv, n_jobs=n_jobs, refit=True,
+        random_state=RANDOM_STATE, return_train_score=return_train_score, verbose=verbose,
+    )
+    start = time.perf_counter()
+    search.fit(splits.X_train, splits.y_train)
+    return search, round(time.perf_counter() - start, 1)
+
+
+def cv_results_table(search):
+    """One row per trial, best first: CV score, its spread, train-vs-CV gap, settings."""
+    df = pd.DataFrame(search.cv_results_)
+    if "mean_train_score" not in df.columns:   # search ran without train scores (KNN)
+        df["mean_train_score"] = np.nan
+    param_cols = [c for c in df.columns if c.startswith("param_")]
+    out = df[["rank_test_score", "mean_test_score", "std_test_score",
+              "mean_train_score", "mean_fit_time"] + param_cols].copy()
+    out["cv_gap"] = out["mean_train_score"] - out["mean_test_score"]
+    out.columns = [c.replace("param_model__", "") for c in out.columns]
+    return out.sort_values("rank_test_score").reset_index(drop=True)
+
+
+def params_to_builtin(params):
+    """Best params as plain Python values (so they can be saved as JSON)."""
+    return {k.replace("model__", ""): (v.item() if hasattr(v, "item") else v)
+            for k, v in params.items()}
+
+
+def log_fitted(name, pipe, splits, family, feature_set="raw", imbalance="none",
+               threshold=0.5, notes="", fit_seconds=None, log=None, train_eval_rows=None):
+    """Score an ALREADY fitted pipeline on train and val and append rows to `log`."""
+    X_tr, y_tr = _train_eval_data(splits, train_eval_rows)
+    rows = []
+    for split, X, y in [("train", X_tr, y_tr), ("val", splits.X_val, splits.y_val)]:
+        metrics = evaluate_pipeline(pipe, X, y, threshold)
+        rows.append(metrics_to_row(
+            name, split, metrics, family=family, feature_set=feature_set,
+            imbalance=imbalance, fit_seconds=fit_seconds, notes=notes,
+        ))
+    if log is not None:
+        log.extend(rows)
+    return rows
