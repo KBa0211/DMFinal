@@ -1,0 +1,5 @@
+A,B,observed_diff,ci_low,ci_high,share_A_better,verdict
+hist_gradient_boosting,random_forest,0.009974535885596603,0.0041290274576815346,0.015636923142300314,1.0,Gradient boosting better
+random_forest,decision_tree,0.04524762341868427,0.037436245635431346,0.05303787762884559,1.0,Random forest better
+decision_tree,logreg,0.01762942785170407,0.006677947356202111,0.0274696810557215,0.999,Decision tree better
+logreg,knn,0.01883318581872473,0.008875594643597834,0.03021626021479205,1.0,Logistic regression better
