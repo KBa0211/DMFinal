@@ -204,7 +204,7 @@ The protocol follows `PROJECT_CONTRACT.md`. After the test evaluation, all split
 - **Performance degrades on a later year.** ROC-AUC drops by 0.09, so the ranking itself gets worse, not only the base rate.
 - **The cancellation rate shifted** from 25.3% to 32.1%. At the fixed threshold the model flags only 24.9% of 2017 bookings, so recall falls to 51% while precision holds (0.66).
 - **The random split overestimates real-world performance.** In deployment the model should be retrained regularly and its threshold recalibrated on recent bookings.
-- Caveats: the dataset ends in August 2017, so the evaluation year covers January–August only. The training period also has fewer rows than the stratified train split.
+- Caveats: the dataset ends in August 2017, so the evaluation year covers January–August only. The training period also has fewer rows than the stratified train split. The hyperparameters and threshold were chosen on random splits that include 2017 bookings, so the check is not fully out-of-time and may be slightly optimistic.
 
 ### 7.6 Feature importance
 
@@ -226,7 +226,7 @@ Permutation importance of the final pipeline on validation: each column was shuf
 
 | Feature | What the data shows | Why it plausibly matters |
 | :--- | :--- | :--- |
-| `country` | Portuguese guests (31% of bookings) cancel **35.9%** of the time, against 19.2% (UK), 19.4% (France) and 19.8% (Germany).* They also book much later (median lead time 24 vs 58 days for other countries).* | Both hotels are in Portugal. Domestic guests can book speculatively and cancel cheaply, while foreign guests have usually committed to travel and flights. Because Portuguese guests cancel often *despite* short lead times, `country` carries information that lead time alone does not, which is why it ranks first. |
+| `country` | Portuguese guests (31% of bookings) cancel **35.9%** of the time, against 19.2% (UK), 19.4% (France) and 19.8% (Germany).* Guests from China (49.7%), Brazil (36.8%) and Italy (36.2%) cancel even more often, but are far fewer.* Portuguese guests also book much later (median lead time 24 vs 58 days for other countries).* | Cancellation rates differ widely between countries, and not simply between domestic and foreign guests. Domestic guests may find it easier to cancel because they have no flights booked, but this does not explain the high rates for China, Brazil and Italy. Portuguese guests cancel often *despite* short lead times, so `country` carries information that lead time alone does not. This may be part of why it ranks first. The data do not show the reasons behind the differences. |
 | `lead_time` | 8.6% cancel rate for bookings made ≤ 7 days ahead, 40.5% for 181–365 days | The longer the time until arrival, the more time plans have to change. Early bookers also often reserve as a back-up and cancel once they decide. |
 | `agent` | Strongest categorical association with the target (Cramér's V 0.274) | Individual travel agents have their own booking and cancellation practices, e.g. reserving room blocks for clients and releasing the unsold rooms. |
 | `total_of_special_requests` | 33.6% cancel rate with 0 requests, 9.3% with 4, 4.2% with 5 | A guest who asks for a cot, a quiet room or a late check-in is planning a real stay. Requests signal commitment. |
@@ -239,7 +239,7 @@ Permutation importance of the final pipeline on validation: each column was shuf
 \*Computed for this report on the training split (`country` is grouped by Person A into the 15 most frequent countries plus "Other").
 
 Together, the top features describe two profiles:
-- **Low commitment, high risk:** booked early through an online or travel agent, no special requests, a history of cancellations, often a domestic guest.
+- **Low commitment, high risk:** booked early through an online or travel agent, no special requests, a history of cancellations, a guest from a country with a high cancel rate (e.g. Portugal, Italy, Brazil or China).
 - **High commitment, low risk:** booked shortly before arrival, direct or corporate, with special requests.
 
 Most of the model's errors (section 7.7) are bookings that fit one profile but behave like the other.
@@ -247,9 +247,9 @@ Most of the model's errors (section 7.7) are bookings that fit one profile but b
 ### 7.7 Error analysis
 
 Full analysis: `docs/error_analysis.md`.
-- **Missed cancellations look like kept bookings.** They have short-to-medium lead times (65 days on average, like kept bookings, vs 120 for caught cancellations) and many special requests. Most misses come from:
-  - last-minute bookings: **81% of cancellations missed** for lead time ≤ 7 days;
-  - low-risk channels: Direct 72% and Corporate 60% missed.
+- **Missed cancellations look like kept bookings.** They have short-to-medium lead times (65 days on average, like kept bookings, vs 120 for caught cancellations) and many special requests.
+  - **By rate**, the model is weakest on last-minute bookings (**81% of cancellations missed** for lead time ≤ 7 days) and low-risk channels (Direct 72% and Corporate 60% missed).
+  - **By count**, most of the 896 misses are Online TA bookings (574, 64%), because that segment is by far the largest. Direct accounts for 21% of misses, lead time ≤ 7 days for 19% and Corporate for 6% (channel and lead-time groups overlap).
 - **False alarms look like cancellations.** They are Online TA bookings made months ahead with few special requests. Online TA accounts for 81% of false alarms.
 - **The model is strongest** on non-refundable deposits (recall 0.99, precision 0.98), groups and very early bookings.
 - Most errors are bookings whose booking-time profile matches the opposite class. They cannot be resolved without information that arrives after booking (removed as leakage).
@@ -279,7 +279,7 @@ Two independent kinds of evidence agree. Person B's statistical analysis on the 
 | :--- | :--- | ---: |
 | Lead time | Strongest numeric correlation (Spearman 0.229); cancel rate 8.6% (≤ 7 days) vs 40.5% (181–365 days) | 2 |
 | Sales channel (`agent`, `market_segment`) | Strongest categorical associations (Cramér's V 0.274 and 0.222); Online TA 35.4% vs Corporate 12.2% | 3, 5 |
-| Country | Cramér's V 0.168; Portuguese guests cancel 35.9% vs about 19% for UK, France and Germany (computed in section 7.6) | 1 |
+| Country | Cramér's V 0.168; cancel rates range from 19–20% (UK, France, Germany) to 35.9% (Portugal) and 49.7% (China) (computed in section 7.6) | 1 |
 | Special requests | 33.6% (0 requests) down to 4.2% (5 requests) | 4 |
 | Customer history (`previous_cancellations`) | 97.7% cancel rate when every previous booking was canceled | 6 |
 | Deposit type | Non Refund 94.7% canceled (rare, n = 698) | 7 |
@@ -292,7 +292,7 @@ Calendar details (day of month, week number), babies and waiting-list days show 
 - **Linear model:** logistic regression improves by **+0.016 PR-AUC (+2.4%)**, a statistically clear gain (95% CI +0.010 to +0.023).
 - **Tree models:** no gain. The decision tree and KNN are unchanged, random forest is slightly worse (−0.007), and gradient boosting is marginally worse (−0.004, below the threshold that counts as a real difference).
 
-The engineered features help simple models but do not raise the performance ceiling, because tree ensembles learn the same interactions from the raw columns. Feature selection makes the feature set smaller (30 instead of 35 columns) without hurting performance. The final model uses the raw features.
+The engineered features help simple models but do not raise the performance ceiling, because tree ensembles learn the same interactions from the raw columns. Feature selection trims the engineered set from 35 to 30 columns with almost no change in Person B's cross-validation check (about 0.001 PR-AUC), but the result is still larger than the raw set (25). The final model uses the 25 raw features.
 
 **RQ3: Which classifier achieves the best balance of ROC-AUC, PR-AUC and F1 without overfitting, and how well does it generalize across arrival years?**
 
@@ -315,7 +315,7 @@ The engineered features help simple models but do not raise the performance ceil
    - validate with rolling time windows (train on past months, test on the next months) instead of a random split;
    - retrain the model on a schedule, e.g. monthly;
    - monitor the cancellation rate and the model's score distribution, so retraining is triggered when drift appears.
-2. **Probability calibration and hotel-specific thresholds.** The threshold tuned in 2015–2016 flagged too few bookings in 2017. Two fixes:
+2. **Probability calibration and hotel-specific thresholds.** In the temporal check, the fixed threshold (0.375, tuned on the random validation split) flagged too few 2017 bookings. Two fixes:
    - calibrate the predicted probabilities (Platt scaling or isotonic regression) so that "40% risk" really means 40%;
    - choose the threshold per hotel from its real costs of an empty room vs a relocated guest, using the cost framework in section 7.3.
 3. **Richer data.** Most errors are bookings that look like the opposite class at booking time, so more information is needed, not a better algorithm. Useful additions:
