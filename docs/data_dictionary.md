@@ -7,7 +7,7 @@ Total columns in CSV: 27 (1 target, 1 temporal validation column, 25 model featu
 
 | Column | Type | Role | Description |
 | :--- | :--- | :--- | :--- |
-| `is_canceled` | int64 | Target | Binary label: `1` if the booking was canceled, `0` otherwise. |
+| `is_canceled` | int64 | Target | Binary label: `1` if the booking was canceled (including no-shows), `0` otherwise |
 | `arrival_date_year` | int64 | Metadata / Drift Check | Year of arrival (`2015`, `2016`, `2017`). Excluded from model features by default in `load_splits(drop_year=True)`. |
 
 ## Model Features (25 Total: 15 Numeric, 10 Categorical)
