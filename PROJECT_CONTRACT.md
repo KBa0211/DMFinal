@@ -3,10 +3,10 @@
 ## Project Scope (Step 0 Alignment)
 - **Task type:** Binary classification.
 - **Target variable:** `is_canceled` (`1` = booking canceled, `0` = not canceled).
-- **Primary evaluation metrics:** ROC-AUC and PR-AUC (threshold-independent), alongside F1-score, Precision, Recall, and Confusion Matrix (threshold-dependent).
+- **Evaluation metrics:** PR-AUC is the main metric and is used for tuning and model selection. ROC-AUC is also reported, alongside F1-score, Precision, Recall, and Confusion Matrix (threshold-dependent).
 - **Split strategy:** Stratified 70 / 15 / 15 (`train = 59,484`, `val = 12,747`, `test = 12,747`, `RANDOM_STATE = 42`, cancel rate `27.75%`).
 - **Research questions:** Defined in `docs/part1_problem_and_dataset.md` (RQ1-RQ3).
-- **Booking-time assumption note:** `total_of_special_requests` is retained as a booking-time feature because guests typically submit preferences during booking. Because some requests may be added later before arrival, this assumption will be explicitly noted in the Limitations section of the final report.
+- **Booking-time assumption note:** `total_of_special_requests` and `adr` are retained because we assume they are known at booking time. Either may be updated later, which is noted in the Limitations section of `docs/final_report.md`.
 
 ## Frozen Data and Shared Rules
 1. **Current frozen dataset version:** `clean_v1` (`data/processed/train.csv`, `val.csv`, `test.csv`, `data_summary.json`).
@@ -32,7 +32,7 @@ from src.preprocessing import (
 X_train, X_val, X_test, y_train, y_val, y_test = load_splits("data/processed")
 ```
 
-For models sensitive to feature scale and skewness (Logistic Regression, KNN, SVM, PCA), place `build_preprocessor()` inside a scikit-learn `Pipeline` so fitting happens strictly inside training folds:
+For models sensitive to feature scale and skewness (Logistic Regression, KNN, PCA), place `build_preprocessor()` inside a scikit-learn `Pipeline` so fitting happens strictly inside training folds:
 
 ```python
 preprocessor = build_preprocessor(
@@ -42,7 +42,9 @@ preprocessor = build_preprocessor(
 )
 ```
 
-For tree-based ensembles (Decision Tree, Random Forest, Boosting), pass `scale_numeric=False, log_cols=None` (or compare with and without `log_cols`).
+The Logistic Regression and KNN models in notebooks 03 and 04 use `make_linear_preprocessor()` from `src/modeling_utils.py`. It applies the same steps and also log-transforms three engineered features (`total_nights`, `stay_value`, `adr_per_person`).
+
+Tree-based models (Decision Tree, Random Forest, Gradient Boosting) use `make_tree_preprocessor()` from `src/modeling_utils.py`: ordinal encoding, no scaling, no log transform.
 
 ## Temporal Drift Check Protocol (Secondary Robustness Experiment)
 To test chronological generalization without violating the "test set once" rule:
@@ -52,6 +54,6 @@ To test chronological generalization without violating the "test set once" rule:
 
 ## Team Handoff Order
 1. **A -> B and C (done):** `train.csv`, `val.csv`, `test.csv`, `data_summary.json`, `src/preprocessing.py`, `notebooks/01_preprocessing.ipynb`, `docs/data_dictionary.md`, `docs/preprocessing_log.md`, `docs/part1_problem_and_dataset.md`.
-2. **B -> C and A:** `src/features.py`, `docs/feature_list.md`, `docs/eda_findings.md`, `figures/`.
-3. **C -> A and B:** `src/evaluate.py`, `results/model_comparison.csv`, `results/final_metrics.json`, `results/feature_importance.csv`, `docs/error_analysis.md`.
-4. **Everyone -> A:** Final merge into report and `README.md`.
+2. **B -> C and A (done):** `src/features.py`, `notebooks/02_eda_features.ipynb`, `docs/feature_list.md`, `docs/eda_findings.md`, `docs/report_eda_features.md`, `figures/`.
+3. **C -> A and B (done):** `src/evaluate.py`, `src/modeling_utils.py`, `src/analysis.py`, `notebooks/03_modeling.ipynb`, `notebooks/03_modeling_engineered.ipynb`, `notebooks/04_final_evaluation.ipynb`, `results/` (including `model_comparison.csv`, `final_metrics.json`, `temporal_check.json`, `feature_importance.csv`), `docs/error_analysis.md`, `docs/report_modeling.md`.
+4. **Everyone -> A (done):** `docs/final_report.md` and `README.md`.
