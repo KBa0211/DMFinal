@@ -1,9 +1,11 @@
 """
-analysis.py: reusable evaluation analyses (Person C).
+analysis.py: figures, bootstrap intervals and threshold analysis (Person C).
 
-Every function takes already FITTED models, so Run 2 (engineered features) is just
-a new call with different models. Only train/validation data are used here;
-the test set is never touched.
+The functions work on fitted models or their predicted scores and never train a model,
+so the same code serves the raw and the engineered feature sets.
+
+Model comparison and threshold selection use validation data. The only use on test data
+is the bootstrap interval of the final model's PR-AUC (notebook 04).
 """
 import matplotlib.pyplot as plt
 import numpy as np
@@ -19,6 +21,7 @@ from evaluate import evaluate_model, find_best_threshold, get_scores
 from modeling_utils import FIGURES_DIR, ensure_results_dirs
 from preprocessing import RANDOM_STATE
 
+# Display names for figures and tables
 PRETTY = {
     "logreg": "Logistic regression",
     "knn": "KNN",
@@ -29,6 +32,7 @@ PRETTY = {
 
 
 def _label(name):
+    """Return the display name of a model."""
     return PRETTY.get(name, name.replace("_", " "))
 
 
@@ -40,10 +44,13 @@ def save_figure(fig, filename):
     return path
 
 
-# ------------------------------- figures ------------------------------------
+# ------------------------------- Figures ------------------------------------
 def plot_train_vs_val(tidy, base_rate=None):
-    """Grouped bars of train vs validation PR-AUC: default models (left), tuned (right).
-    `tidy` has columns: model, version ('default'/'tuned'), split ('train'/'val'), pr_auc."""
+    """Plot train and validation PR-AUC for default (left) and tuned (right) models.
+
+    `tidy` has the columns model, version ('default' or 'tuned'), split ('train' or
+    'val') and pr_auc.
+    """
     order = list(dict.fromkeys(tidy["model"]))
     fig, axes = plt.subplots(1, 2, figsize=(12, 4.8), sharey=True)
     x, w = np.arange(len(order)), 0.38
@@ -67,7 +74,7 @@ def plot_train_vs_val(tidy, base_rate=None):
 
 
 def plot_curves(models, X, y, kind="pr"):
-    """Precision-recall ('pr') or ROC ('roc') curves for several fitted models on (X, y)."""
+    """Plot precision-recall ('pr') or ROC ('roc') curves of fitted models on (X, y)."""
     y = np.asarray(y)
     fig, ax = plt.subplots(figsize=(6.5, 5.5))
     for name, model in models.items():
@@ -92,33 +99,36 @@ def plot_curves(models, X, y, kind="pr"):
     return fig
 
 
-# ------------------------------- bootstrap ----------------------------------
+# ------------------------------- Bootstrap ----------------------------------
 def predict_val_scores(models, X):
-    """DataFrame with one column of predicted cancellation probabilities per model."""
+    """Return predicted cancellation probabilities, one column per model."""
     return pd.DataFrame({name: get_scores(m, X) for name, m in models.items()})
 
 
 def bootstrap_metric(y_true, scores, metric=average_precision_score, n_boot=1000,
                      seed=RANDOM_STATE):
-    """Resample the evaluation rows with replacement n_boot times and compute `metric`
-    for every model on the SAME resample (paired).
-    Returns a DataFrame: n_boot rows x one column per model.
-    Same seed + same data => the same resamples in every run, so results from
-    different runs (raw vs engineered features) can be compared as paired."""
+    """Paired bootstrap: compute `metric` for every model on the same resampled rows.
+
+    Rows are drawn with replacement n_boot times. Using the same rows for all models
+    removes the sampling variation they share, so their differences can be compared
+    directly. The fixed seed makes the resamples reproducible.
+
+    Returns a DataFrame with n_boot rows and one column per model.
+    """
     y = np.asarray(y_true)
     S = scores.to_numpy()
     n = len(y)
     rng = np.random.default_rng(seed)
     out = np.empty((n_boot, S.shape[1]))
     for b in range(n_boot):
-        idx = rng.integers(0, n, n)          # same rows for every model
+        idx = rng.integers(0, n, n)          # same rows for all models
         for j in range(S.shape[1]):
             out[b, j] = metric(y[idx], S[idx, j])
     return pd.DataFrame(out, columns=scores.columns)
 
 
 def bootstrap_summary(y_true, scores, boot, metric=average_precision_score, level=0.95):
-    """Point estimate on the full validation set + bootstrap confidence interval per model."""
+    """Return each model's score on the full data and its percentile bootstrap interval."""
     y = np.asarray(y_true)
     lo, hi = (1 - level) / 2, 1 - (1 - level) / 2
     point = pd.Series({c: metric(y, scores[c].to_numpy()) for c in scores.columns})
@@ -132,9 +142,11 @@ def bootstrap_summary(y_true, scores, boot, metric=average_precision_score, leve
 
 
 def paired_differences(boot, point, pairs, level=0.95):
-    """For each (A, B): the bootstrap distribution of metric(A) - metric(B), computed
-    on the same resamples. If the interval excludes 0, the difference is real
-    beyond validation-sample noise."""
+    """Bootstrap interval of metric(A) - metric(B) for each pair (A, B).
+
+    If the interval excludes 0, the difference is unlikely to be explained by the
+    sampling of the evaluation rows alone.
+    """
     lo, hi = (1 - level) / 2, 1 - (1 - level) / 2
     rows = []
     for a, b in pairs:
@@ -155,12 +167,14 @@ def paired_differences(boot, point, pairs, level=0.95):
         })
     return pd.DataFrame(rows)
 
-# ----------------------------- thresholds -----------------------------------
+
+# ----------------------------- Thresholds -----------------------------------
 def operating_point_table(y_true, scores, recall_targets=(0.70, 0.75, 0.80, 0.85)):
-    """Choose a threshold by a recall target. For each target recall, use the HIGHEST
-    threshold that still reaches it (= the best precision available at that recall).
-    Also lists the default 0.5 and the F1-optimal threshold for reference.
-    All numbers are on the evaluation set passed in (use VALIDATION)."""
+    """Compare decision thresholds: 0.5, the F1-optimal one and one per recall target.
+
+    For each recall target, the highest threshold that still reaches it is used, which
+    flags the fewest bookings. Intended for validation data.
+    """
     y = np.asarray(y_true).astype(int)
     s = np.asarray(scores, dtype=float)
     n = len(y)
@@ -168,7 +182,7 @@ def operating_point_table(y_true, scores, recall_targets=(0.70, 0.75, 0.80, 0.85
 
     points = [("default 0.5", 0.5), ("F1-optimal", find_best_threshold(y, s)[0])]
     for r in recall_targets:
-        ok = np.where(recall[:-1] >= r)[0]           # recall falls as the threshold rises
+        ok = np.where(recall[:-1] >= r)[0]           # recall never rises with the threshold
         points.append((f"recall >= {r:.0%}", float(thresholds[ok[-1]])))
 
     rows = []
@@ -189,8 +203,11 @@ def operating_point_table(y_true, scores, recall_targets=(0.70, 0.75, 0.80, 0.85
 
 
 def cost_optimal_thresholds(y_true, scores, cost_ratios=(1, 2, 3, 5)):
-    """Cost view. Let a false alarm cost 1 unit and a missed cancellation cost k units.
-    For each k, find the threshold that minimises k*FN + FP on the evaluation set."""
+    """Find the threshold that minimizes the total cost k * FN + FP for each ratio k.
+
+    A false alarm costs 1 unit and a missed cancellation costs k units. The ratios are
+    illustrative, not measured hotel costs. Intended for validation data.
+    """
     y = np.asarray(y_true).astype(int)
     s = np.asarray(scores, dtype=float)
     n, n_pos = len(y), int(y.sum())
@@ -198,7 +215,7 @@ def cost_optimal_thresholds(y_true, scores, cost_ratios=(1, 2, 3, 5)):
     fpr, tpr, thr = roc_curve(y, s)
     fp = fpr * n_neg
     fn = (1 - tpr) * n_pos
-    thr = np.where(np.isinf(thr), 1.0, thr)           # first point = "flag nothing"
+    thr = np.where(np.isinf(thr), 1.0, thr)           # first ROC point: no booking is flagged
     rows = []
     for k in cost_ratios:
         best = int(np.argmin(k * fn + fp))
@@ -216,7 +233,7 @@ def cost_optimal_thresholds(y_true, scores, cost_ratios=(1, 2, 3, 5)):
 
 
 def plot_threshold_tradeoff(scores, y_true, title="Threshold trade-off (validation)"):
-    """Precision, recall and F1 as the decision threshold moves from 0.05 to 0.95."""
+    """Plot precision, recall and F1 for decision thresholds from 0.05 to 0.95."""
     y = np.asarray(y_true).astype(int)
     s = np.asarray(scores, dtype=float)
     ts = np.linspace(0.05, 0.95, 91)

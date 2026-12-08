@@ -1,11 +1,12 @@
 """
-evaluate.py: the team's single metric function.
+evaluate.py: shared evaluation metrics (Person C).
 
-Every metric in the project comes from evaluate_model(), so the report, slides
-and notebooks can never disagree because of different metric code.
+evaluate_model() computes the metrics reported for each model, so all models are
+compared with the same definitions and the same handling of the threshold.
 
-Model selection metric: PR-AUC (average precision), then F1 and ROC-AUC.
-Accuracy is reported only to show why it is misleading (72% base rate).
+PR-AUC (average precision) is the main metric because only 27.75% of bookings are
+canceled. Accuracy is reported for reference only: always predicting "not canceled"
+already reaches about 72%.
 """
 import json
 from pathlib import Path
@@ -26,9 +27,12 @@ DEFAULT_THRESHOLD = 0.5
 
 
 def get_scores(model, X):
-    """Probability of class 1 (canceled). Falls back to a sigmoid of
-    decision_function for models without predict_proba (e.g. LinearSVC):
-    AUC metrics are unaffected, but the threshold is then not a true probability."""
+    """Return the predicted probability of class 1 (canceled).
+
+    All models in this project provide predict_proba. For models that do not, the
+    sigmoid of decision_function is used: it preserves the ranking, but the values
+    are not calibrated probabilities.
+    """
     if hasattr(model, "predict_proba"):
         return model.predict_proba(X)[:, 1]
     if hasattr(model, "decision_function"):
@@ -37,10 +41,10 @@ def get_scores(model, X):
 
 
 def evaluate_model(y_true, y_proba, threshold=DEFAULT_THRESHOLD):
-    """All metrics at one decision threshold.
+    """Compute all metrics at one decision threshold.
 
-    ROC-AUC and PR-AUC use the raw probabilities (threshold-free);
-    precision, recall, F1, accuracy and the confusion matrix use the threshold.
+    ROC-AUC and PR-AUC use the predicted probabilities and do not depend on the
+    threshold. Precision, recall, F1, accuracy and the confusion matrix do.
     """
     y_true = np.asarray(y_true).astype(int)
     y_proba = np.asarray(y_proba, dtype=float)
@@ -63,13 +67,17 @@ def evaluate_model(y_true, y_proba, threshold=DEFAULT_THRESHOLD):
 
 
 def evaluate_pipeline(model, X, y, threshold=DEFAULT_THRESHOLD):
-    """Score a fitted model on (X, y)."""
+    """Compute all metrics for a fitted model on (X, y)."""
     return evaluate_model(y, get_scores(model, X), threshold)
 
 
 def find_best_threshold(y_true, y_proba):
-    """Threshold that maximises F1. Use VALIDATION data only, then reuse it on test."""
+    """Return the threshold that maximizes F1, and that F1.
+
+    The threshold must be chosen on validation data and then applied unchanged to test.
+    """
     precision, recall, thresholds = precision_recall_curve(y_true, y_proba)
+    # The last precision/recall point (recall = 0) has no corresponding threshold.
     precision, recall = precision[:-1], recall[:-1]
     denom = precision + recall
     f1 = np.where(denom > 0, 2 * precision * recall / np.where(denom > 0, denom, 1), 0.0)
@@ -78,14 +86,17 @@ def find_best_threshold(y_true, y_proba):
 
 
 def metrics_to_row(model_name, split, metrics, **extra):
-    """Flatten one metrics dict into a results-table row (drops the nested
-    confusion matrix; tn/fp/fn/tp stay as columns)."""
+    """Convert a metrics dictionary into one row of a results table.
+
+    The nested confusion matrix is omitted because tn, fp, fn and tp are columns.
+    """
     row = {"model": model_name, "split": split, **extra}
     row.update({k: v for k, v in metrics.items() if k != "confusion_matrix"})
     return row
 
 
 def save_json(obj, path):
+    """Save an object as indented JSON, creating the parent folder if needed."""
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     with open(path, "w", encoding="utf-8") as f:
